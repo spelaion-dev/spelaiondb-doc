@@ -20,6 +20,11 @@ npm run dev                                    # live preview at http://localhos
 npm test                                       # unit tests of the link rewriting
 ```
 
+The sync also writes `schema-out/`, the JSON schemas to serve at
+`https://spelaion.dev/schema/db/` (not under `/db/docs`). `--ref <ref>` sets the ref that links to
+code and ADRs on GitHub point at (default: the checkout's HEAD). The script fails on any link it
+cannot resolve, and the build fails on a broken link or anchor (`starlight-links-validator`).
+
 For the unreleased docs use `node scripts/sync-content.mjs ../spelaiondb --base /db/docs/next`;
 it writes `.docs-base`, which the build reads.
 
