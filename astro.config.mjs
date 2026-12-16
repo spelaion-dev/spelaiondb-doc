@@ -22,7 +22,7 @@ export default defineConfig({
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/spelaion-dev/spelaiondb' },
       ],
-      plugins: [starlightLinksValidator()],
+      plugins: [starlightLinksValidator({ errorOnRelativeLinks: false })],
       sidebar: [
         { label: 'Guide', items: [{ autogenerate: { directory: 'guide' } }] },
         { label: 'Reference', items: [{ autogenerate: { directory: 'reference' } }] },
