@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  LinkError, compareVersionsDesc, frontmatter, resolveLink, rewriteLinks, splitCode, takeTitle,
+  LinkError, compareVersionsDesc, frontmatter, pictureNames, resolveLink, rewriteLinks, splitCode, takeTitle,
 } from './lib.mjs';
 
 const REF = 'abc123';
@@ -18,7 +18,11 @@ const ctx = (base = '/db/docs') => ({
   exists: (p) => known.get(p) ?? null,
   adrFile: (n) => (n === '0073' ? '0073-no-built-in-ai-assistant.md' : n === '0019' ? '0019-mcp-writes.md' : undefined),
   image: (p) => `IMG(${p})`,
+  picture: (n) => (n === 'gone.png' ? null : n === 'typo.png' ? fail(n) : `PIC(${n})`),
 });
+function fail(n) {
+  throw new LinkError(`no picture ${n}`);
+}
 const guide = 'docs/guide/team.md';
 const rw = (md, file = guide, c = ctx()) => rewriteLinks(md, file, c);
 
@@ -114,4 +118,24 @@ test('releases sort newest first', () => {
 
 test('frontmatter quotes its values', () => {
   assert.equal(frontmatter({ title: 'A: "b"', sidebar: { order: 2 } }), '---\ntitle: "A: \\"b\\""\nsidebar:\n  order: 2\n---\n');
+});
+
+test('a release picture is resolved by name and never needs to exist in the checkout', () => {
+  assert.equal(rw('![r](../release-pictures/query-results-light.png)'), '![r](PIC(query-results-light.png))');
+});
+
+test('an image of a release with no pictures is left out, a typo fails', () => {
+  assert.equal(rw('before ![r](../release-pictures/gone.png) after'), 'before  after');
+  assert.throws(() => rw('![r](../release-pictures/typo.png)'), LinkError);
+});
+
+test('only an image may point to the release pictures', () => {
+  assert.throws(() => rw('[r](../release-pictures/a.png)'), /only an image/);
+});
+
+test('pictureNames reads the manifest the smoke run writes', () => {
+  const m = { shots: [{ name: 'query-results-light.png', theme: 'light', width: 1400, height: 900 }] };
+  assert.deepEqual(pictureNames(m), ['query-results-light.png']);
+  assert.throws(() => pictureNames({}), /no "shots"/);
+  assert.throws(() => pictureNames({ shots: [{ name: '../x.png' }] }), /bad picture name/);
 });
