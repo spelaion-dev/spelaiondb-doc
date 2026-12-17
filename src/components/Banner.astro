@@ -1,0 +1,26 @@
+---
+// ADR-115: the build served at /db/docs/next is the unreleased `dev`. It says so on every page.
+// The stable build (and `npm run dev`) show nothing.
+const unreleased = import.meta.env.BASE_URL.replace(/\/+$/, '').endsWith('/next');
+const stable = import.meta.env.BASE_URL.replace(/\/next\/?$/, '/');
+---
+{
+  unreleased && (
+    <div class="unreleased" role="note">
+      Docs for the unreleased version. <a href={stable}>Read the docs of the latest release.</a>
+    </div>
+  )
+}
+<style>
+  .unreleased {
+    background: var(--sl-color-orange-low);
+    color: var(--sl-color-orange-high);
+    padding: 0.5rem 1rem;
+    text-align: center;
+    font-size: var(--sl-text-sm);
+  }
+  .unreleased a {
+    color: inherit;
+    text-decoration: underline;
+  }
+</style>

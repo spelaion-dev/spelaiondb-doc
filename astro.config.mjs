@@ -25,6 +25,7 @@ export default defineConfig({
     starlight({
       title: 'SpelaionDB',
       logo: { src: './src/assets/logo.svg' },
+      components: { Banner: './src/components/Banner.astro' },
       favicon: '/favicon.svg',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/spelaion-dev/spelaiondb' },
