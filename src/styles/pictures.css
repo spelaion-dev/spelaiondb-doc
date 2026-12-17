@@ -1,0 +1,10 @@
+/* The pictures of a release come in two themes, `<name>-light.png` and `<name>-dark.png`
+   (SDB-704): the guide shows both and the page keeps the one that matches the theme. */
+:root[data-theme='dark'] img[src*='release-'][src*='-light.'],
+:root[data-theme='light'] img[src*='release-'][src*='-dark.'] {
+  display: none;
+}
+.sl-markdown-content img[src*='release-'] {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+}

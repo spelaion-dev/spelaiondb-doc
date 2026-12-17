@@ -36,6 +36,7 @@ jobs:
   refs:
     runs-on: ubuntu-latest
     outputs:
+      latest: ${{ steps.resolve.outputs.latest }}
       stable: ${{ steps.resolve.outputs.stable }}
       next: ${{ steps.resolve.outputs.next }}
     steps:
@@ -45,13 +46,11 @@ jobs:
           NEXT_INPUT: ${{ inputs.next_ref }}
         run: |
           set -euo pipefail
-          stable="$STABLE_INPUT"
-          if [ -z "$stable" ]; then
-            stable=$(git ls-remote --tags --refs "https://github.com/$SOURCE_REPO" 'v*' \
-              | sed 's|.*refs/tags/||' \
-              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-              | sort -V | tail -n 1 || true)
-          fi
+          latest=$(git ls-remote --tags --refs "https://github.com/$SOURCE_REPO" 'v*' \
+            | sed 's|.*refs/tags/||' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n 1 || true)
+          stable="${STABLE_INPUT:-$latest}"
           if [ -z "$stable" ]; then
             echo "::warning::$SOURCE_REPO has no v* tag yet: the stable site is built from dev."
             stable=dev
@@ -60,6 +59,7 @@ jobs:
           for r in "$stable" "$next"; do
             case "$r" in *[!A-Za-z0-9._/-]*|'') echo "::error::bad ref: $r"; exit 1;; esac
           done
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
           echo "stable=$stable" >> "$GITHUB_OUTPUT"
           echo "next=$next" >> "$GITHUB_OUTPUT"
           echo "Stable: $stable. Next: $next." >> "$GITHUB_STEP_SUMMARY"
@@ -94,7 +94,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: node scripts/sync-content.mjs spelaiondb --ref "${{ matrix.ref }}" --base "${{ matrix.base }}"
+      # The pictures are the latest release's, for both sites (dev has no tag of its own); a
+      # release without them leaves the guide without pictures.
+      - name: Sync
+        env:
+          LATEST: ${{ needs.refs.outputs.latest }}
+          REF: ${{ matrix.ref }}
+          BASE: ${{ matrix.base }}
+        run: |
+          set -euo pipefail
+          args=(spelaiondb --ref "$REF" --base "$BASE")
+          if [ -n "$LATEST" ]; then args+=(--pictures-from "$LATEST"); fi
+          node scripts/sync-content.mjs "${args[@]}"
       - run: npm run build
       # `dist/` is the site for `base`; each artifact holds the folder to serve at that path.
       - name: Pack

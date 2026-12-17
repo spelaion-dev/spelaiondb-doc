@@ -8,6 +8,23 @@ export const SCHEMA_URL = 'https://spelaion.dev/schema/db/';
 
 export class LinkError extends Error {}
 
+/** The folder a guide page uses to name a picture the release carries (SDB-704); never in git. */
+export const PICTURES_DIR = 'docs/release-pictures/';
+
+/**
+ * The names a release's `docs-manifest.json` lists (`{ shots: [{ name: 'query-results-light.png' }] }`),
+ * or throws if it is not that. A name is a plain lowercase file name, so it cannot leave the folder.
+ */
+export function pictureNames(manifest) {
+  if (!manifest || !Array.isArray(manifest.shots)) throw new Error('docs-manifest.json has no "shots" list');
+  return manifest.shots.map((s) => {
+    if (typeof s?.name !== 'string' || !/^[a-z0-9][a-z0-9-]*\.png$/.test(s.name)) {
+      throw new Error(`docs-manifest.json: bad picture name ${JSON.stringify(s?.name)}`);
+    }
+    return s.name;
+  });
+}
+
 /** Splits `text` into [{code, text}] parts: fenced blocks and inline code spans are `code`. */
 export function splitCode(text) {
   const lines = text.split('\n');
@@ -84,7 +101,7 @@ export function takeTitle(md) {
 /**
  * Resolves one link destination written in the page `file` (a path in the spelaiondb checkout,
  * like `docs/guide/team.md`). ctx: { base, ref, exists(repoPath) -> 'file'|'dir'|null,
- * image(repoPath) -> url }.
+ * image(repoPath) -> url, picture(name) -> url|null }.
  */
 export function resolveLink(dest, file, ctx, isImage = false) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(dest) || dest.startsWith('//')) return dest;
@@ -95,6 +112,11 @@ export function resolveLink(dest, file, ctx, isImage = false) {
   const target = p.startsWith('/') ? posix.normalize(p.slice(1)) : posix.join(posix.dirname(file), p);
   if (target.startsWith('..')) throw new LinkError(`${file}: link "${dest}" leaves the repository`);
   const clean = target.replace(/\/$/, '');
+  if (clean.startsWith(PICTURES_DIR)) {
+    // A picture of the release: taken by its smoke run, attached to it, never committed.
+    if (!isImage) throw new LinkError(`${file}: "${dest}" is a release picture, only an image may point to it`);
+    return ctx.picture(clean.slice(PICTURES_DIR.length));
+  }
   const kind = ctx.exists(clean);
   if (!kind) throw new LinkError(`${file}: link "${dest}" points to ${clean}, which does not exist`);
   if (isImage) {
@@ -136,7 +158,9 @@ export function rewriteLinks(md, file, ctx) {
       while ((m = LINK.exec(part.text))) {
         out += mentions(part.text.slice(last, m.index));
         const [all, bang, text, dest, title] = m;
-        out += `${bang}[${text}](${resolveLink(dest, file, ctx, bang === '!')}${title})`;
+        const url = resolveLink(dest, file, ctx, bang === '!');
+        // null: the release has no pictures, so the image is left out rather than broken.
+        if (url !== null) out += `${bang}[${text}](${url}${title})`;
         last = m.index + all.length;
       }
       out += mentions(part.text.slice(last));

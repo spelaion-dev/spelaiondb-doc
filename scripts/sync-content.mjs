@@ -2,6 +2,7 @@
 // Brings the guide, the release notes, the reference and the schemas from a spelaiondb checkout
 // into the site (ADR-114, ADR-115). Usage:
 //   node scripts/sync-content.mjs <spelaiondb checkout> [--ref <ref>] [--base </db/docs|/db/docs/next>]
+//     [--pictures-from <tag>]
 // The source stays plain Markdown: the script adds the frontmatter Starlight needs and rewrites
 // links. A link it cannot resolve fails the run.
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  LinkError, compareVersionsDesc, frontmatter, rewriteLinks, takeTitle,
+  LinkError, compareVersionsDesc, frontmatter, pictureNames, rewriteLinks, takeTitle,
 } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -27,6 +28,7 @@ function fail(msg) {
 }
 
 let ref = opt('--ref');
+const picturesTag = opt('--pictures-from');
 const base = opt('--base', '/db/docs');
 const src = args[0] && path.resolve(args[0]);
 if (!src || !fs.existsSync(path.join(src, 'docs/guide'))) fail('usage: sync-content.mjs <spelaiondb checkout> [--ref <ref>] [--base <path>]');
@@ -42,6 +44,8 @@ if (!ref) {
 const abs = (p) => path.join(src, p);
 const adrNames = fs.readdirSync(abs('docs/adr')).filter((f) => /^\d{4}-.*\.md$/.test(f));
 const images = new Map(); // repo path -> file name under src/assets/docs
+const pictures = new Set(); // names the release lists, once fetched
+let picturesKnown = false; // the release has a manifest
 const ctx = {
   base,
   ref,
@@ -53,6 +57,11 @@ const ctx = {
     }
   },
   adrFile: (n) => adrNames.find((f) => f.startsWith(n + '-')),
+  picture: (name) => {
+    if (!picturesKnown) return null;
+    if (!pictures.has(name)) throw new LinkError(`the release's docs-manifest.json does not list ${name}`);
+    return `@@IMAGE:release-${name}@@`;
+  },
   image: (p) => {
     const name = p.replace(/^docs\//, '').replace(/\//g, '__');
     images.set(p, name);
@@ -68,6 +77,41 @@ const out = {
 for (const d of ['guide', 'reference', 'releases']) fs.rmSync(path.join(out.content, d), { recursive: true, force: true });
 fs.rmSync(out.assets, { recursive: true, force: true });
 fs.rmSync(out.schema, { recursive: true, force: true });
+
+// The pictures the smoke run attached to a release (SDB-691, SDB-704): `docs-manifest.json` and
+// `docs-<name>.png`. They are never in git. A release without them (older ones) leaves the guide
+// without pictures; a page that names one the manifest does not list fails.
+async function fetchPictures(tag) {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) fail(`--pictures-from must be a version tag like v0.22.0, got ${tag}`);
+  const url = (name) => `https://github.com/spelaion-dev/spelaiondb/releases/download/${tag}/${name}`;
+  const get = async (name) => {
+    const res = await fetch(url(name));
+    if (res.status === 404) return null;
+    if (!res.ok) fail(`${url(name)}: HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const raw = await get('docs-manifest.json');
+  if (!raw) {
+    console.log(`sync-content: ${tag} carries no docs pictures, the guide goes without them`);
+    return;
+  }
+  let names;
+  try {
+    names = pictureNames(JSON.parse(raw.toString('utf8')));
+  } catch (e) {
+    fail(`${tag}: ${e.message}`);
+  }
+  fs.mkdirSync(out.assets, { recursive: true });
+  for (const name of names) {
+    const png = await get(`docs-${name}`);
+    if (!png || png.subarray(1, 4).toString('latin1') !== 'PNG') fail(`${tag}: docs-${name} is missing or is not a PNG`);
+    fs.writeFileSync(path.join(out.assets, `release-${name}`), png);
+    pictures.add(name);
+  }
+  picturesKnown = true;
+  console.log(`sync-content: ${names.length} pictures from ${tag}`);
+}
+if (picturesTag) await fetchPictures(picturesTag);
 
 const pages = []; // { dir, slug, file(repo path), fm }
 const mdFiles = (dir, re) => (fs.existsSync(abs(dir)) ? fs.readdirSync(abs(dir)).filter((f) => re.test(f)).sort() : []);
@@ -116,7 +160,7 @@ for (const page of pages) {
   const { fallbackTitle, ...fm } = page.fm;
   const dest = path.join(out.content, page.dir, `${page.name}.md`);
   const depth = path.relative(out.content, path.dirname(dest)).split(path.sep).length;
-  const assetsRel = path.posix.join(...Array(depth + 1).fill('..'), 'assets/docs');
+  const assetsRel = path.posix.join(...Array(depth + 2).fill('..'), 'assets/docs');
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(
     dest,
