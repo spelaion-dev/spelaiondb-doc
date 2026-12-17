@@ -1,0 +1,123 @@
+# Builds the docs site for the latest release (stable, /db/docs) and for `dev` (next,
+# /db/docs/next) and leaves the result as build artifacts (ADR-114, ADR-115).
+#
+# - It holds no credential for the server: putting the artifacts on it is a separate step
+#   (SDB-695). Until it exists, the artifacts are copied by hand.
+# - Triggers: a `repository_dispatch` of type `spelaiondb-docs` from spelaiondb (the stable site
+#   is always the latest `v*` tag, so the payload's ref is not used to choose what to build), a
+#   manual run, a daily run as a fallback, and a push to this repository's default branch.
+# - spelaiondb is cloned sparse and without blobs: only `docs/` and `schema/`, no Rust build.
+name: deploy
+on:
+  repository_dispatch:
+    types: [spelaiondb-docs]
+  workflow_dispatch:
+    inputs:
+      stable_ref:
+        description: Tag or branch of spelaiondb for the stable site (default is its latest v* tag)
+        required: false
+      next_ref:
+        description: Branch or tag of spelaiondb for the next site
+        required: false
+        default: dev
+  schedule:
+    - cron: '17 4 * * *'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+# One run at a time: the newest wins.
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+env:
+  SOURCE_REPO: spelaion-dev/spelaiondb
+jobs:
+  refs:
+    runs-on: ubuntu-latest
+    outputs:
+      stable: ${{ steps.resolve.outputs.stable }}
+      next: ${{ steps.resolve.outputs.next }}
+    steps:
+      - id: resolve
+        env:
+          STABLE_INPUT: ${{ inputs.stable_ref }}
+          NEXT_INPUT: ${{ inputs.next_ref }}
+        run: |
+          set -euo pipefail
+          stable="$STABLE_INPUT"
+          if [ -z "$stable" ]; then
+            stable=$(git ls-remote --tags --refs "https://github.com/$SOURCE_REPO" 'v*' \
+              | sed 's|.*refs/tags/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$stable" ]; then
+            echo "::warning::$SOURCE_REPO has no v* tag yet: the stable site is built from dev."
+            stable=dev
+          fi
+          next="${NEXT_INPUT:-dev}"
+          for r in "$stable" "$next"; do
+            case "$r" in *[!A-Za-z0-9._/-]*|'') echo "::error::bad ref: $r"; exit 1;; esac
+          done
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "Stable: $stable. Next: $next." >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: refs
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - site: stable
+            base: /db/docs
+            ref: ${{ needs.refs.outputs.stable }}
+          - site: next
+            base: /db/docs/next
+            ref: ${{ needs.refs.outputs.next }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ matrix.ref }}
+          path: spelaiondb
+          filter: blob:none
+          sparse-checkout: |
+            docs
+            schema
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node scripts/sync-content.mjs spelaiondb --ref "${{ matrix.ref }}" --base "${{ matrix.base }}"
+      - run: npm run build
+      # `dist/` is the site for `base`; each artifact holds the folder to serve at that path.
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          tar -czf "out/docs-${{ matrix.site }}.tar.gz" -C dist .
+          if [ "${{ matrix.site }}" = stable ] && [ -d schema-out ]; then
+            tar -czf out/schemas.tar.gz -C schema-out .
+          fi
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-${{ matrix.site }}
+          path: out/docs-${{ matrix.site }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      # The schemas are served at /schema/db/, not under the docs' path (ADR-115, point 3); they
+      # come from the stable build.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.site == 'stable'
+        with:
+          name: schemas
+          path: out/schemas.tar.gz
+          if-no-files-found: error
+          retention-days: 14
